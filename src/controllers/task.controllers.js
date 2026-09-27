@@ -40,6 +40,7 @@ export const createTask = async (req, res) => {
       title,
       ...(description !== undefined ? { description } : {}),
       ...(status !== undefined ? { status } : {}),
+      ...(status === "completed" ? { completedAt: new Date() } : {}),
       userId: req.user.id,
     });
 
@@ -168,6 +169,11 @@ export const updateTask = async (req, res) => {
         });
       }
       updates.status = status;
+      if (status === "completed") {
+        updates.completedAt = new Date();
+      } else if (status === "pending") {
+        updates.completedAt = null;
+      }
     }
 
     if (Object.keys(updates).length === 0) {
@@ -199,6 +205,50 @@ export const updateTask = async (req, res) => {
     return res.status(isClientError(error) ? 400 : 500).json({
       success: false,
       message: "Failed to update task",
+      error: error.message,
+    });
+  }
+};
+
+export const toggleTaskStatus = async (req, res) => {
+  try {
+    if (!req.user?.id) {
+      return res.status(401).json({
+        success: false,
+        message: "Authentication required",
+      });
+    }
+
+    const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid task ID",
+      });
+    }
+
+    const task = await Task.findOne({ _id: id, userId: req.user.id });
+
+    if (!task) {
+      return res.status(404).json({
+        success: false,
+        message: "Task not found or not authorized",
+      });
+    }
+
+    task.status = task.status === "completed" ? "pending" : "completed";
+    task.completedAt = task.status === "completed" ? new Date() : null;
+    await task.save();
+
+    return res.status(200).json({
+      success: true,
+      message: "Task status toggled successfully",
+      data: task,
+    });
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      message: "Failed to toggle task status",
       error: error.message,
     });
   }
