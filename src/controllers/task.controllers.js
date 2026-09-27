@@ -83,6 +83,45 @@ export const getAllTask = async (req, res) => {
   }
 };
 
+export const getTaskById = async (req, res) => {
+  try {
+    if (!req.user?.id) {
+      return res.status(401).json({
+        success: false,
+        message: "Authentication required",
+      });
+    }
+
+    const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid task ID",
+      });
+    }
+
+    const task = await Task.findOne({ _id: id, userId: req.user.id });
+
+    if (!task) {
+      return res.status(404).json({
+        success: false,
+        message: "Task not found or not authorized",
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      data: task,
+    });
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      message: "Failed to fetch task",
+      error: error.message,
+    });
+  }
+};
+
 export const updateTask = async (req, res) => {
   try {
     if (!req.user?.id) {
