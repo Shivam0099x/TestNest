@@ -13,7 +13,7 @@ export const createTask = async (req, res) => {
       });
     }
 
-    const { title, description, status } = req.body || {};
+    const { title, description, status, priority } = req.body || {};
 
     if (typeof title !== "string" || !title.trim()) {
       return res.status(400).json({
@@ -36,10 +36,18 @@ export const createTask = async (req, res) => {
       });
     }
 
+    if (priority !== undefined && typeof priority !== "string") {
+      return res.status(400).json({
+        success: false,
+        message: "Priority must be a string",
+      });
+    }
+
     const task = await Task.create({
       title,
       ...(description !== undefined ? { description } : {}),
       ...(status !== undefined ? { status } : {}),
+      ...(priority !== undefined ? { priority } : {}),
       ...(status === "completed" ? { completedAt: new Date() } : {}),
       userId: req.user.id,
     });
@@ -58,6 +66,12 @@ export const createTask = async (req, res) => {
   }
 };
 
+const ALLOWED_STATUSES = ["pending", "completed"];
+const ALLOWED_PRIORITIES = ["low", "medium", "high"];
+const ALLOWED_SORT_FIELDS = ["createdAt", "updatedAt", "title", "status", "priority"];
+
+const escapeRegex = (str) => str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
 export const getAllTask = async (req, res) => {
   try {
     if (!req.user?.id) {
@@ -67,13 +81,89 @@ export const getAllTask = async (req, res) => {
       });
     }
 
-    const tasks = await Task.find({ userId: req.user.id }).sort({
-      createdAt: -1,
-    });
+    const { status, priority, search, sort, page = "1", limit = "10" } = req.query || {};
+    const filter = { userId: req.user.id };
+
+    if (status !== undefined && status !== "") {
+      if (typeof status !== "string" || !ALLOWED_STATUSES.includes(status)) {
+        return res.status(400).json({
+          success: false,
+          message: `Invalid status filter. Allowed values: ${ALLOWED_STATUSES.join(", ")}`,
+        });
+      }
+      filter.status = status;
+    }
+
+    if (priority !== undefined && priority !== "") {
+      if (typeof priority !== "string" || !ALLOWED_PRIORITIES.includes(priority)) {
+        return res.status(400).json({
+          success: false,
+          message: `Invalid priority filter. Allowed values: ${ALLOWED_PRIORITIES.join(", ")}`,
+        });
+      }
+      filter.priority = priority;
+    }
+
+    if (typeof search === "string" && search.trim()) {
+      const regex = new RegExp(escapeRegex(search.trim()), "i");
+      filter.$or = [{ title: regex }, { description: regex }];
+    }
+
+    let sortOption = { createdAt: -1 };
+    if (sort !== undefined && sort !== "") {
+      if (typeof sort !== "string") {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid sort parameter",
+        });
+      }
+      const [field, order = "desc"] = sort.split(":");
+      if (
+        !ALLOWED_SORT_FIELDS.includes(field) ||
+        !["asc", "desc"].includes(order.toLowerCase())
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: `Invalid sort parameter. Use <${ALLOWED_SORT_FIELDS.join("|")}>:<asc|desc>`,
+        });
+      }
+      sortOption = { [field]: order.toLowerCase() === "asc" ? 1 : -1 };
+    }
+
+    const pageNum = Number(page);
+    const limitNum = Number(limit);
+    if (!Number.isInteger(pageNum) || pageNum < 1) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid page parameter. Must be an integer >= 1",
+      });
+    }
+    if (!Number.isInteger(limitNum) || limitNum < 1 || limitNum > 100) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid limit parameter. Must be an integer between 1 and 100",
+      });
+    }
+
+    const skip = (pageNum - 1) * limitNum;
+    const [tasks, totalCount] = await Promise.all([
+      Task.find(filter).sort(sortOption).skip(skip).limit(limitNum),
+      Task.countDocuments(filter),
+    ]);
+
+    const totalPages = Math.ceil(totalCount / limitNum);
 
     return res.status(200).json({
       success: true,
       data: tasks,
+      pagination: {
+        totalCount,
+        totalPages,
+        currentPage: pageNum,
+        limit: limitNum,
+        hasNextPage: pageNum < totalPages,
+        hasPrevPage: pageNum > 1,
+      },
     });
   } catch (error) {
     return res.status(500).json({
@@ -140,7 +230,7 @@ export const updateTask = async (req, res) => {
       });
     }
 
-    const { title, description, status } = req.body || {};
+    const { title, description, status, priority } = req.body || {};
 
     const updates = {};
     if (title !== undefined) {
@@ -174,6 +264,15 @@ export const updateTask = async (req, res) => {
       } else if (status === "pending") {
         updates.completedAt = null;
       }
+    }
+    if (priority !== undefined) {
+      if (typeof priority !== "string") {
+        return res.status(400).json({
+          success: false,
+          message: "Priority must be a string",
+        });
+      }
+      updates.priority = priority;
     }
 
     if (Object.keys(updates).length === 0) {
