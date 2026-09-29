@@ -4,6 +4,13 @@ import Task from "../models/task.model.js";
 const isClientError = (error) =>
   error?.name === "ValidationError" || error?.name === "CastError";
 
+const parseTags = (tags) => {
+  if (!Array.isArray(tags) || tags.some((t) => typeof t !== "string")) {
+    return null;
+  }
+  return [...new Set(tags.map((t) => t.trim()).filter(Boolean))];
+};
+
 export const createTask = async (req, res) => {
   try {
     if (!req.user?.id) {
@@ -13,7 +20,8 @@ export const createTask = async (req, res) => {
       });
     }
 
-    const { title, description, status, priority } = req.body || {};
+    const { title, description, status, priority, dueDate, tags, categoryId } =
+      req.body || {};
 
     if (typeof title !== "string" || !title.trim()) {
       return res.status(400).json({
@@ -43,12 +51,50 @@ export const createTask = async (req, res) => {
       });
     }
 
+    let parsedDueDate;
+    if (dueDate !== undefined && dueDate !== null) {
+      parsedDueDate = new Date(dueDate);
+      if (Number.isNaN(parsedDueDate.getTime())) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid dueDate",
+        });
+      }
+    }
+
+    let parsedTags;
+    if (tags !== undefined) {
+      parsedTags = parseTags(tags);
+      if (parsedTags === null) {
+        return res.status(400).json({
+          success: false,
+          message: "Tags must be an array of strings",
+        });
+      }
+    }
+
+    if (
+      categoryId !== undefined &&
+      categoryId !== null &&
+      !mongoose.Types.ObjectId.isValid(categoryId)
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid categoryId",
+      });
+    }
+
     const task = await Task.create({
       title,
       ...(description !== undefined ? { description } : {}),
       ...(status !== undefined ? { status } : {}),
       ...(priority !== undefined ? { priority } : {}),
       ...(status === "completed" ? { completedAt: new Date() } : {}),
+      ...(dueDate !== undefined
+        ? { dueDate: dueDate === null ? null : parsedDueDate }
+        : {}),
+      ...(parsedTags !== undefined ? { tags: parsedTags } : {}),
+      ...(categoryId !== undefined ? { categoryId } : {}),
       userId: req.user.id,
     });
 
@@ -68,7 +114,14 @@ export const createTask = async (req, res) => {
 
 const ALLOWED_STATUSES = ["pending", "completed"];
 const ALLOWED_PRIORITIES = ["low", "medium", "high"];
-const ALLOWED_SORT_FIELDS = ["createdAt", "updatedAt", "title", "status", "priority"];
+const ALLOWED_SORT_FIELDS = [
+  "createdAt",
+  "updatedAt",
+  "title",
+  "status",
+  "priority",
+  "dueDate",
+];
 
 const escapeRegex = (str) => str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -81,7 +134,17 @@ export const getAllTask = async (req, res) => {
       });
     }
 
-    const { status, priority, search, sort, page = "1", limit = "10" } = req.query || {};
+    const {
+      status,
+      priority,
+      overdue,
+      tag,
+      categoryId,
+      search,
+      sort,
+      page = "1",
+      limit = "10",
+    } = req.query || {};
     const filter = { userId: req.user.id };
 
     if (status !== undefined && status !== "") {
@@ -102,6 +165,28 @@ export const getAllTask = async (req, res) => {
         });
       }
       filter.priority = priority;
+    }
+
+    if (overdue === "true") {
+      filter.dueDate = { $lt: new Date(), $ne: null };
+      filter.status = "pending";
+    }
+
+    if (typeof tag === "string" && tag.trim()) {
+      filter.tags = tag.trim();
+    }
+
+    if (categoryId !== undefined && categoryId !== "") {
+      if (
+        typeof categoryId !== "string" ||
+        !mongoose.Types.ObjectId.isValid(categoryId)
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid categoryId filter",
+        });
+      }
+      filter.categoryId = categoryId;
     }
 
     if (typeof search === "string" && search.trim()) {
@@ -230,7 +315,8 @@ export const updateTask = async (req, res) => {
       });
     }
 
-    const { title, description, status, priority } = req.body || {};
+    const { title, description, status, priority, dueDate, tags, categoryId } =
+      req.body || {};
 
     const updates = {};
     if (title !== undefined) {
@@ -273,6 +359,39 @@ export const updateTask = async (req, res) => {
         });
       }
       updates.priority = priority;
+    }
+    if (dueDate !== undefined) {
+      if (dueDate === null) {
+        updates.dueDate = null;
+      } else {
+        const parsedDueDate = new Date(dueDate);
+        if (Number.isNaN(parsedDueDate.getTime())) {
+          return res.status(400).json({
+            success: false,
+            message: "Invalid dueDate",
+          });
+        }
+        updates.dueDate = parsedDueDate;
+      }
+    }
+    if (tags !== undefined) {
+      const parsedTags = parseTags(tags);
+      if (parsedTags === null) {
+        return res.status(400).json({
+          success: false,
+          message: "Tags must be an array of strings",
+        });
+      }
+      updates.tags = parsedTags;
+    }
+    if (categoryId !== undefined) {
+      if (categoryId !== null && !mongoose.Types.ObjectId.isValid(categoryId)) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid categoryId",
+        });
+      }
+      updates.categoryId = categoryId;
     }
 
     if (Object.keys(updates).length === 0) {
