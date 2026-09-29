@@ -6,6 +6,7 @@ import cors from "cors";
 import { connectDb } from "./config/db.js";
 import authRouter from "./routes/auth.routes.js";
 import taskRouter from "./routes/task.routes.js";
+import categoryRouter from "./routes/category.routes.js";
 
 const PORT = process.env.PORT || 3000;
 
@@ -23,6 +24,7 @@ app.use(
 
 app.use("/api/auth", authRouter);
 app.use("/api/task", taskRouter);
+app.use("/api/categories", categoryRouter);
 
 app.use((req, res) => {
   return res.status(404).json({
