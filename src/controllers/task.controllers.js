@@ -138,6 +138,7 @@ export const getAllTask = async (req, res) => {
       status,
       priority,
       overdue,
+      archived,
       tag,
       categoryId,
       search,
@@ -145,7 +146,11 @@ export const getAllTask = async (req, res) => {
       page = "1",
       limit = "10",
     } = req.query || {};
-    const filter = { userId: req.user.id };
+    const filter = {
+      userId: req.user.id,
+      deletedAt: null,
+      isArchived: archived === "true",
+    };
 
     if (status !== undefined && status !== "") {
       if (typeof status !== "string" || !ALLOWED_STATUSES.includes(status)) {
@@ -232,7 +237,10 @@ export const getAllTask = async (req, res) => {
 
     const skip = (pageNum - 1) * limitNum;
     const [tasks, totalCount] = await Promise.all([
-      Task.find(filter).sort(sortOption).skip(skip).limit(limitNum),
+      Task.find(filter)
+        .sort({ isPinned: -1, ...sortOption })
+        .skip(skip)
+        .limit(limitNum),
       Task.countDocuments(filter),
     ]);
 
@@ -276,7 +284,7 @@ export const getTaskById = async (req, res) => {
       });
     }
 
-    const task = await Task.findOne({ _id: id, userId: req.user.id });
+    const task = await Task.findOne({ _id: id, userId: req.user.id, deletedAt: null });
 
     if (!task) {
       return res.status(404).json({
@@ -402,7 +410,7 @@ export const updateTask = async (req, res) => {
     }
 
     const task = await Task.findOneAndUpdate(
-      { _id: id, userId: req.user.id },
+      { _id: id, userId: req.user.id, deletedAt: null },
       updates,
       { new: true, runValidators: true },
     );
@@ -445,7 +453,7 @@ export const toggleTaskStatus = async (req, res) => {
       });
     }
 
-    const task = await Task.findOne({ _id: id, userId: req.user.id });
+    const task = await Task.findOne({ _id: id, userId: req.user.id, deletedAt: null });
 
     if (!task) {
       return res.status(404).json({
@@ -489,7 +497,11 @@ export const deleteTask = async (req, res) => {
       });
     }
 
-    const task = await Task.findOneAndDelete({ _id: id, userId: req.user.id });
+    const task = await Task.findOneAndUpdate(
+      { _id: id, userId: req.user.id, deletedAt: null },
+      { deletedAt: new Date() },
+      { new: true },
+    );
 
     if (!task) {
       return res.status(404).json({
@@ -500,13 +512,512 @@ export const deleteTask = async (req, res) => {
 
     return res.status(200).json({
       success: true,
-      message: "Task deleted successfully",
+      message: "Task moved to trash successfully",
       data: task,
     });
   } catch (error) {
     return res.status(500).json({
       success: false,
       message: "Failed to delete task",
+      error: error.message,
+    });
+  }
+};
+
+export const getTrashTasks = async (req, res) => {
+  try {
+    if (!req.user?.id) {
+      return res.status(401).json({
+        success: false,
+        message: "Authentication required",
+      });
+    }
+
+    const tasks = await Task.find({
+      userId: req.user.id,
+      deletedAt: { $ne: null },
+    }).sort({ deletedAt: -1 });
+
+    return res.status(200).json({
+      success: true,
+      data: tasks,
+    });
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      message: "Failed to fetch trashed tasks",
+      error: error.message,
+    });
+  }
+};
+
+export const restoreTask = async (req, res) => {
+  try {
+    if (!req.user?.id) {
+      return res.status(401).json({
+        success: false,
+        message: "Authentication required",
+      });
+    }
+
+    const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid task ID",
+      });
+    }
+
+    const task = await Task.findOneAndUpdate(
+      { _id: id, userId: req.user.id, deletedAt: { $ne: null } },
+      { deletedAt: null },
+      { new: true },
+    );
+
+    if (!task) {
+      return res.status(404).json({
+        success: false,
+        message: "Trashed task not found or not authorized",
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: "Task restored successfully",
+      data: task,
+    });
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      message: "Failed to restore task",
+      error: error.message,
+    });
+  }
+};
+
+export const toggleArchiveTask = async (req, res) => {
+  try {
+    if (!req.user?.id) {
+      return res.status(401).json({
+        success: false,
+        message: "Authentication required",
+      });
+    }
+
+    const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid task ID",
+      });
+    }
+
+    const task = await Task.findOne({
+      _id: id,
+      userId: req.user.id,
+      deletedAt: null,
+    });
+
+    if (!task) {
+      return res.status(404).json({
+        success: false,
+        message: "Task not found or not authorized",
+      });
+    }
+
+    task.isArchived = !task.isArchived;
+    await task.save();
+
+    return res.status(200).json({
+      success: true,
+      message: task.isArchived ? "Task archived" : "Task unarchived",
+      data: task,
+    });
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      message: "Failed to toggle archive status",
+      error: error.message,
+    });
+  }
+};
+
+export const togglePinTask = async (req, res) => {
+  try {
+    if (!req.user?.id) {
+      return res.status(401).json({
+        success: false,
+        message: "Authentication required",
+      });
+    }
+
+    const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid task ID",
+      });
+    }
+
+    const task = await Task.findOne({
+      _id: id,
+      userId: req.user.id,
+      deletedAt: null,
+    });
+
+    if (!task) {
+      return res.status(404).json({
+        success: false,
+        message: "Task not found or not authorized",
+      });
+    }
+
+    task.isPinned = !task.isPinned;
+    await task.save();
+
+    return res.status(200).json({
+      success: true,
+      message: task.isPinned ? "Task pinned" : "Task unpinned",
+      data: task,
+    });
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      message: "Failed to toggle pin status",
+      error: error.message,
+    });
+  }
+};
+
+export const addSubtask = async (req, res) => {
+  try {
+    if (!req.user?.id) {
+      return res.status(401).json({
+        success: false,
+        message: "Authentication required",
+      });
+    }
+
+    const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid task ID",
+      });
+    }
+
+    const { title } = req.body || {};
+    if (typeof title !== "string" || !title.trim()) {
+      return res.status(400).json({
+        success: false,
+        message: "Subtask title is required",
+      });
+    }
+
+    const task = await Task.findOneAndUpdate(
+      { _id: id, userId: req.user.id, deletedAt: null },
+      { $push: { subtasks: { title: title.trim(), completed: false } } },
+      { new: true, runValidators: true },
+    );
+
+    if (!task) {
+      return res.status(404).json({
+        success: false,
+        message: "Task not found or not authorized",
+      });
+    }
+
+    return res.status(201).json({
+      success: true,
+      message: "Subtask added successfully",
+      data: task,
+    });
+  } catch (error) {
+    return res.status(isClientError(error) ? 400 : 500).json({
+      success: false,
+      message: "Failed to add subtask",
+      error: error.message,
+    });
+  }
+};
+
+export const toggleSubtask = async (req, res) => {
+  try {
+    if (!req.user?.id) {
+      return res.status(401).json({
+        success: false,
+        message: "Authentication required",
+      });
+    }
+
+    const { id, subId } = req.params;
+    if (
+      !mongoose.Types.ObjectId.isValid(id) ||
+      !mongoose.Types.ObjectId.isValid(subId)
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid task or subtask ID",
+      });
+    }
+
+    const task = await Task.findOne({
+      _id: id,
+      userId: req.user.id,
+      deletedAt: null,
+    });
+
+    if (!task) {
+      return res.status(404).json({
+        success: false,
+        message: "Task not found or not authorized",
+      });
+    }
+
+    const subtask = task.subtasks.id(subId);
+    if (!subtask) {
+      return res.status(404).json({
+        success: false,
+        message: "Subtask not found",
+      });
+    }
+
+    subtask.completed = !subtask.completed;
+    await task.save();
+
+    return res.status(200).json({
+      success: true,
+      message: "Subtask toggled successfully",
+      data: task,
+    });
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      message: "Failed to toggle subtask",
+      error: error.message,
+    });
+  }
+};
+
+export const bulkUpdateStatus = async (req, res) => {
+  try {
+    if (!req.user?.id) {
+      return res.status(401).json({
+        success: false,
+        message: "Authentication required",
+      });
+    }
+
+    const { ids, status } = req.body || {};
+    if (
+      !Array.isArray(ids) ||
+      ids.length === 0 ||
+      ids.some((id) => !mongoose.Types.ObjectId.isValid(id))
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Valid task ids array is required",
+      });
+    }
+
+    if (typeof status !== "string" || !ALLOWED_STATUSES.includes(status)) {
+      return res.status(400).json({
+        success: false,
+        message: `Invalid status. Allowed values: ${ALLOWED_STATUSES.join(", ")}`,
+      });
+    }
+
+    const result = await Task.updateMany(
+      { _id: { $in: ids }, userId: req.user.id, deletedAt: null },
+      {
+        status,
+        completedAt: status === "completed" ? new Date() : null,
+      },
+    );
+
+    return res.status(200).json({
+      success: true,
+      message: "Tasks updated successfully",
+      modifiedCount: result.modifiedCount,
+    });
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      message: "Failed to bulk update tasks",
+      error: error.message,
+    });
+  }
+};
+
+export const bulkDeleteTasks = async (req, res) => {
+  try {
+    if (!req.user?.id) {
+      return res.status(401).json({
+        success: false,
+        message: "Authentication required",
+      });
+    }
+
+    const { ids } = req.body || {};
+    if (
+      !Array.isArray(ids) ||
+      ids.length === 0 ||
+      ids.some((id) => !mongoose.Types.ObjectId.isValid(id))
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Valid task ids array is required",
+      });
+    }
+
+    const result = await Task.updateMany(
+      { _id: { $in: ids }, userId: req.user.id, deletedAt: null },
+      { deletedAt: new Date() },
+    );
+
+    return res.status(200).json({
+      success: true,
+      message: "Tasks moved to trash successfully",
+      modifiedCount: result.modifiedCount,
+    });
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      message: "Failed to bulk delete tasks",
+      error: error.message,
+    });
+  }
+};
+
+export const getTaskStats = async (req, res) => {
+  try {
+    if (!req.user?.id) {
+      return res.status(401).json({
+        success: false,
+        message: "Authentication required",
+      });
+    }
+
+    const now = new Date();
+    const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const endOfDay = new Date(
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate() + 1,
+    );
+
+    const userObjectId = new mongoose.Types.ObjectId(req.user.id);
+
+    const [stats] = await Task.aggregate([
+      { $match: { userId: userObjectId } },
+      {
+        $group: {
+          _id: null,
+          totalActive: {
+            $sum: {
+              $cond: [
+                { $and: [{ $eq: ["$deletedAt", null] }, { $eq: ["$isArchived", false] }] },
+                1,
+                0,
+              ],
+            },
+          },
+          pending: {
+            $sum: {
+              $cond: [
+                {
+                  $and: [
+                    { $eq: ["$deletedAt", null] },
+                    { $eq: ["$isArchived", false] },
+                    { $eq: ["$status", "pending"] },
+                  ],
+                },
+                1,
+                0,
+              ],
+            },
+          },
+          completed: {
+            $sum: {
+              $cond: [
+                {
+                  $and: [
+                    { $eq: ["$deletedAt", null] },
+                    { $eq: ["$isArchived", false] },
+                    { $eq: ["$status", "completed"] },
+                  ],
+                },
+                1,
+                0,
+              ],
+            },
+          },
+          overdue: {
+            $sum: {
+              $cond: [
+                {
+                  $and: [
+                    { $eq: ["$deletedAt", null] },
+                    { $eq: ["$isArchived", false] },
+                    { $eq: ["$status", "pending"] },
+                    { $ne: ["$dueDate", null] },
+                    { $lt: ["$dueDate", now] },
+                  ],
+                },
+                1,
+                0,
+              ],
+            },
+          },
+          dueToday: {
+            $sum: {
+              $cond: [
+                {
+                  $and: [
+                    { $eq: ["$deletedAt", null] },
+                    { $eq: ["$isArchived", false] },
+                    { $gte: ["$dueDate", startOfDay] },
+                    { $lt: ["$dueDate", endOfDay] },
+                  ],
+                },
+                1,
+                0,
+              ],
+            },
+          },
+          archived: {
+            $sum: {
+              $cond: [
+                { $and: [{ $eq: ["$deletedAt", null] }, { $eq: ["$isArchived", true] }] },
+                1,
+                0,
+              ],
+            },
+          },
+          trashed: {
+            $sum: { $cond: [{ $ne: ["$deletedAt", null] }, 1, 0] },
+          },
+        },
+      },
+      { $project: { _id: 0 } },
+    ]);
+
+    return res.status(200).json({
+      success: true,
+      data: stats || {
+        totalActive: 0,
+        pending: 0,
+        completed: 0,
+        overdue: 0,
+        dueToday: 0,
+        archived: 0,
+        trashed: 0,
+      },
+    });
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      message: "Failed to fetch task stats",
       error: error.message,
     });
   }
