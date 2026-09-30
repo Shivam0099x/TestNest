@@ -43,6 +43,35 @@ const taskSchema = new mongoose.Schema(
       default: null,
       index: true,
     },
+    subtasks: {
+      type: [
+        {
+          title: {
+            type: String,
+            required: [true, 'Subtask title is required'],
+            trim: true,
+            maxlength: [200, 'Subtask title cannot exceed 200 characters'],
+          },
+          completed: {
+            type: Boolean,
+            default: false,
+          },
+        },
+      ],
+      default: [],
+    },
+    isPinned: {
+      type: Boolean,
+      default: false,
+    },
+    isArchived: {
+      type: Boolean,
+      default: false,
+    },
+    deletedAt: {
+      type: Date,
+      default: null,
+    },
     userId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
