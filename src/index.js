@@ -1,5 +1,6 @@
 import "dotenv/config";
 import express from "express";
+import mongoose from "mongoose";
 import cookieParser from "cookie-parser";
 import cors from "cors";
 
@@ -21,6 +22,15 @@ app.use(
     credentials: true,
   }),
 );
+
+app.get("/api/health", (req, res) => {
+  return res.status(200).json({
+    success: true,
+    status: "ok",
+    uptime: process.uptime(),
+    dbState: mongoose.connection.readyState,
+  });
+});
 
 app.use("/api/auth", authRouter);
 app.use("/api/task", taskRouter);
